@@ -18,8 +18,71 @@ const globalStore = globalThis as unknown as {
 };
 if (!globalStore.__mockNegotiations) {
   globalStore.__mockNegotiations = new Map<string, any>();
+  // Seed sample negotiation for instant demo exploration
+  const demoTicket = {
+    id: "nego-demo-gianyar-1",
+    ticket_number: "NEGO-2026-0088",
+    access_token: "demo-sukawati-2026",
+    shop_name: "Toko Manik Galih Sukawati",
+    pic_name: "I Wayan Sudirta",
+    whatsapp_number: "081234567890",
+    regency: "Gianyar",
+    address: "Jl. Raya Pasar Seni Sukawati No. 88, Gianyar, Bali",
+    total_weight_kg: 50,
+    requested_price_per_kg: 55000,
+    original_system_price_per_kg: 62000,
+    offered_price_per_kg: 58000,
+    shipping_option: "cargo_bali",
+    status: "counter_offered",
+    notes: "Mohon harga spesial langganan untuk pesanan rutin 50 kg per 2 minggu.",
+    created_at: new Date(Date.now() - 3600000 * 4),
+    updated_at: new Date(),
+    items: [
+      {
+        id: "item-demo-1",
+        product_id: "prod-cendana",
+        product_name: "Dupa Cendana Bali Kiloan",
+        aroma_name: "Cendana Super",
+        stick_length: "28cm",
+        stick_color: "Coklat",
+        quantity_kg: 30,
+        target_price_per_kg: 55000,
+      },
+      {
+        id: "item-demo-2",
+        product_id: "prod-melati",
+        product_name: "Dupa Melati Keraton Kiloan",
+        aroma_name: "Melati Keraton",
+        stick_length: "32cm",
+        stick_color: "Hitam",
+        quantity_kg: 20,
+        target_price_per_kg: 55000,
+      },
+    ],
+    messages: [
+      {
+        id: "msg-demo-1",
+        sender_type: "buyer",
+        sender_name: "I Wayan Sudirta (Toko Manik Galih)",
+        proposed_price_per_kg: 55000,
+        message: "Halo pabrik Bali Bagus, kami dari Toko Manik Galih Sukawati mengajukan penawaran harga Rp 55.000/kg untuk total volume 50 kg.",
+        created_at: new Date(Date.now() - 3600000 * 4),
+      },
+      {
+        id: "msg-demo-2",
+        sender_type: "supplier",
+        sender_name: "Manajer Penjualan Pabrik Bali Bagus",
+        proposed_price_per_kg: 58000,
+        message: "Halo Pak Wayan, terima kasih atas penawarannya. Kami berikan harga terbaik pabrik Rp 58.000/kg + gratis ongkir langsung ke Sukawati Gianyar + bonus 1kg tester dupa.",
+        created_at: new Date(Date.now() - 3600000 * 2),
+      },
+    ],
+  };
+  globalStore.__mockNegotiations.set("demo-sukawati-2026", demoTicket);
+  globalStore.__mockNegotiations.set("nego-demo-gianyar-1", demoTicket);
 }
 const mockNegotiations = globalStore.__mockNegotiations;
+
 
 
 /**
@@ -231,7 +294,7 @@ export async function getAdminNegotiations(params?: { status?: string; q?: strin
       ];
     }
 
-    return await prisma.wholesaleNegotiation.findMany({
+    const list = await prisma.wholesaleNegotiation.findMany({
       where,
       orderBy: { created_at: "desc" },
       include: {
@@ -242,9 +305,32 @@ export async function getAdminNegotiations(params?: { status?: string; q?: strin
         },
       },
     });
-  } catch {
-    return [];
+
+    if (list.length > 0) return list;
+  } catch {}
+
+  // Fallback in-memory
+  let mockList = Array.from(mockNegotiations.values());
+  // Deduplicate by id
+  const uniqueMap = new Map<string, any>();
+  for (const it of mockList) {
+    if (it.id) uniqueMap.set(it.id, it);
   }
+  mockList = Array.from(uniqueMap.values());
+
+  if (params?.status && params.status !== "all") {
+    mockList = mockList.filter((it) => it.status === params.status);
+  }
+  if (params?.q && params.q.trim() !== "") {
+    const q = params.q.trim().toLowerCase();
+    mockList = mockList.filter(
+      (it) =>
+        it.ticket_number?.toLowerCase().includes(q) ||
+        it.shop_name?.toLowerCase().includes(q) ||
+        it.pic_name?.toLowerCase().includes(q)
+    );
+  }
+  return mockList;
 }
 
 /**
@@ -270,20 +356,21 @@ export async function getAdminNegotiationDetail(id: string) {
       getWholesaleFormulaConfig(),
     ]);
 
-    if (!nego) return null;
+    const activeNego = nego || mockNegotiations.get(id) || null;
+    if (!activeNego) return null;
 
     // Hitung margin HPP Pabrik
     const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
-    const buyerProposedPrice = nego.requested_price_per_kg;
-    const activePrice = nego.offered_price_per_kg || buyerProposedPrice;
+    const buyerProposedPrice = activeNego.requested_price_per_kg;
+    const activePrice = activeNego.offered_price_per_kg || buyerProposedPrice;
 
-    const totalHpp = nego.total_weight_kg * hppPerKg;
-    const grossRevenue = nego.total_weight_kg * activePrice;
+    const totalHpp = activeNego.total_weight_kg * hppPerKg;
+    const grossRevenue = activeNego.total_weight_kg * activePrice;
     const factoryMarginRp = grossRevenue - totalHpp;
     const factoryMarginPercent = grossRevenue > 0 ? (factoryMarginRp / grossRevenue) * 100 : 0;
 
     return {
-      ...nego,
+      ...activeNego,
       hppPerKg,
       totalHpp,
       grossRevenue,
@@ -291,9 +378,30 @@ export async function getAdminNegotiationDetail(id: string) {
       factoryMarginPercent: Math.round(factoryMarginPercent * 10) / 10,
     };
   } catch {
-    return null;
+    const config = await getWholesaleFormulaConfig();
+    const activeNego = mockNegotiations.get(id) || null;
+    if (!activeNego) return null;
+
+    const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
+    const buyerProposedPrice = activeNego.requested_price_per_kg;
+    const activePrice = activeNego.offered_price_per_kg || buyerProposedPrice;
+
+    const totalHpp = activeNego.total_weight_kg * hppPerKg;
+    const grossRevenue = activeNego.total_weight_kg * activePrice;
+    const factoryMarginRp = grossRevenue - totalHpp;
+    const factoryMarginPercent = grossRevenue > 0 ? (factoryMarginRp / grossRevenue) * 100 : 0;
+
+    return {
+      ...activeNego,
+      hppPerKg,
+      totalHpp,
+      grossRevenue,
+      factoryMarginRp,
+      factoryMarginPercent: Math.round(factoryMarginPercent * 10) / 10,
+    };
   }
 }
+
 
 /**
  * Admin mengirim Counter Offer (Tawaran Balik)

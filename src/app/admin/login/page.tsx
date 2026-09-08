@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -86,7 +86,35 @@ export default function AdminLoginPage() {
         >
           {isPending ? "Memverifikasi Akun..." : "Masuk ke Dashboard"}
         </button>
+
+        <div className="pt-2">
+          <div className="relative flex py-2 items-center">
+            <div className="flex-grow border-t border-canvas-border"></div>
+            <span className="flex-shrink mx-3 text-ink-subtle text-[11px] uppercase font-bold tracking-wider">Akses Cepat Pengujian</span>
+            <div className="flex-grow border-t border-canvas-border"></div>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const { loginDevAdmin } = await import("@/lib/actions/auth");
+              startTransition(async () => {
+                const res = await loginDevAdmin();
+                if (res.success) {
+                  router.push("/admin");
+                  router.refresh();
+                }
+              });
+            }}
+            disabled={isPending}
+            className="w-full py-2.5 px-4 rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary font-medium text-xs flex items-center justify-center gap-2 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Masuk Instan (Mode Demo / Admin B2B)</span>
+          </button>
+        </div>
       </form>
     </div>
   );
 }
+

@@ -13,8 +13,8 @@ async function runTests() {
   // TEST 1: Tier Calculation & Weight Aggregation
   console.log('--- TEST 1: Weight Aggregation & Dynamic Tier Calculation ---');
   const items = [
-    { product_id: 'prod-cendana', product_name: 'Dupa Cendana Kiloan', quantity_kg: 15 },
-    { product_id: 'prod-melati', product_name: 'Dupa Melati Kiloan', quantity_kg: 10 },
+    { product_id: 'prod-cendana', name: 'Dupa Cendana Kiloan', aroma: 'Cendana Super', stick_length: '28cm', stick_color: 'Coklat', quantity_kg: 15 },
+    { product_id: 'prod-melati', name: 'Dupa Melati Kiloan', aroma: 'Melati Keraton', stick_length: '32cm', stick_color: 'Hitam', quantity_kg: 10 },
   ];
   // Total weight = 25 kg -> Lands in Tier Level 3 (20 - 49 kg) @ Rp 62.000/kg
   const calc1 = await calculateWholesaleOrder(items, { regency: 'Tabanan', is_cash_payment: true });
@@ -38,10 +38,11 @@ async function runTests() {
   // TEST 2: Free Shipping Threshold for Bali (e.g. Buleleng >= 50kg)
   console.log('--- TEST 2: Bali Logistics & Free Shipping Threshold ---');
   const heavyItems = [
-    { product_id: 'prod-gaharu', product_name: 'Dupa Gaharu Super Kiloan', quantity_kg: 60 },
+    { product_id: 'prod-gaharu', name: 'Dupa Gaharu Super Kiloan', aroma: 'Gaharu Keraton', stick_length: '32cm', stick_color: 'Hitam', quantity_kg: 60 },
   ];
   // 60 kg to Buleleng (Free Shipping Threshold is 50 kg)
   const calc2 = await calculateWholesaleOrder(heavyItems, { regency: 'Buleleng', is_cash_payment: false });
+
   console.log(`Total Weight: ${calc2.total_weight_kg} kg to Buleleng`);
   console.log(`Shipping Cost: Rp ${calc2.shipping_cost.toLocaleString('id-ID')} (Is Free: ${calc2.is_free_shipping})`);
   console.log(`Bonus Tester Kg (>=50kg): ${calc2.bonus_kg} kg`);
