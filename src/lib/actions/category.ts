@@ -1,4 +1,4 @@
-﻿"use server";
+"use server";
 
 import { prisma } from "@/lib/prisma/client";
 import { categorySchema } from "@/lib/validators/category";
@@ -22,10 +22,14 @@ export async function getCategoriesAdmin() {
 }
 
 export async function getActiveCategories() {
-  return await prisma.category.findMany({
-    where: { is_active: true },
-    orderBy: { name: "asc" },
-  });
+  try {
+    return await prisma.category.findMany({
+      where: { is_active: true },
+      orderBy: { name: "asc" },
+    });
+  } catch (err) {
+    return [];
+  }
 }
 
 export async function createCategory(data: {

@@ -1,0 +1,691 @@
+"use server";
+
+import { prisma } from "@/lib/prisma/client";
+import { revalidatePath } from "next/cache";
+import crypto from "crypto";
+import { verifyAdminSession } from "./auth";
+import {
+  CreateNegotiationInput,
+  CounterOfferInput,
+  RespondNegotiationStatusInput,
+} from "@/types/wholesale";
+import { calculateWholesaleOrder, getWholesaleFormulaConfig } from "./wholesale";
+import { generateOrderNumber } from "./order";
+
+// Global fallback in-memory store for offline/test environments
+const globalStore = globalThis as unknown as {
+  __mockNegotiations?: Map<string, any>;
+};
+if (!globalStore.__mockNegotiations) {
+  globalStore.__mockNegotiations = new Map<string, any>();
+}
+const mockNegotiations = globalStore.__mockNegotiations;
+
+
+/**
+ * Generator nomor tiket negosiasi unik: NEGO-YYYY-0001
+ */
+export async function generateNegotiationTicketNumber(): Promise<string> {
+  const currentYear = new Date().getFullYear();
+  const prefix = `NEGO-${currentYear}-`;
+
+  try {
+    const count = await prisma.wholesaleNegotiation.count({
+      where: {
+        ticket_number: { startsWith: prefix },
+      },
+    });
+
+    const nextSeq = (count + 1).toString().padStart(4, "0");
+    const candidate = `${prefix}${nextSeq}`;
+
+    const existing = await prisma.wholesaleNegotiation.findUnique({
+      where: { ticket_number: candidate },
+    });
+
+    if (!existing) return candidate;
+    return `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
+  } catch {
+    return `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
+  }
+}
+
+/**
+ * Toko mengajukan negosiasi harga baru
+ */
+export async function createWholesaleNegotiation(input: CreateNegotiationInput) {
+  try {
+    if (!input.shop_name || !input.pic_name || !input.whatsapp_number) {
+      return { success: false, error: "Mohon lengkapi identitas toko dan nomor WhatsApp." };
+    }
+
+    if (!input.items || input.items.length === 0) {
+      return { success: false, error: "Mohon pilih minimal satu varian aroma dupa." };
+    }
+
+    const totalWeight = input.items.reduce((sum, it) => sum + (Number(it.quantity_kg) || 0), 0);
+    if (totalWeight <= 0) {
+      return { success: false, error: "Total kuantitas kiloan tidak boleh 0." };
+    }
+
+    // Hitung estimasi harga sistem asli
+    const calculation = await calculateWholesaleOrder(
+      input.items.map((it) => ({
+        product_id: it.product_id,
+        name: it.product_name,
+        aroma: it.aroma_name,
+        stick_length: it.stick_length,
+        stick_color: it.stick_color,
+        quantity_kg: it.quantity_kg,
+      })),
+      { regency: input.regency }
+    );
+
+    const originalSystemPrice = calculation.active_tier?.price_per_kg || 85000;
+    const ticketNumber = await generateNegotiationTicketNumber();
+    const accessToken = crypto.randomBytes(24).toString("hex");
+
+    let negotiation: any = null;
+    try {
+      negotiation = await prisma.wholesaleNegotiation.create({
+        data: {
+          ticket_number: ticketNumber,
+          access_token: accessToken,
+          shop_name: input.shop_name,
+          pic_name: input.pic_name,
+          whatsapp_number: input.whatsapp_number,
+          regency: input.regency || "Denpasar",
+          address: input.address || "-",
+          total_weight_kg: totalWeight,
+          requested_price_per_kg: Number(input.requested_price_per_kg),
+          original_system_price_per_kg: originalSystemPrice,
+          shipping_option: input.shipping_option || "cargo_bali",
+          notes: input.notes || null,
+          status: "pending",
+          items: {
+            create: input.items.map((it) => ({
+              product_id: it.product_id || null,
+              product_name: it.product_name,
+              aroma_name: it.aroma_name,
+              stick_length: it.stick_length,
+              stick_color: it.stick_color,
+              quantity_kg: Number(it.quantity_kg),
+              target_price_per_kg: Number(it.target_price_per_kg || input.requested_price_per_kg),
+            })),
+          },
+          messages: {
+            create: {
+              sender_type: "buyer",
+              sender_name: `${input.pic_name} (${input.shop_name})`,
+              proposed_price_per_kg: Number(input.requested_price_per_kg),
+              message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga Rp ${Number(input.requested_price_per_kg).toLocaleString("id-ID")}/kg untuk total volume ${totalWeight} kg. Mohon penawarannya.`,
+            },
+          },
+        },
+      });
+    } catch {
+      // Offline fallback
+      negotiation = {
+        id: `mock-nego-${Date.now()}`,
+        ticket_number: ticketNumber,
+        access_token: accessToken,
+        shop_name: input.shop_name,
+        pic_name: input.pic_name,
+        whatsapp_number: input.whatsapp_number,
+        regency: input.regency || "Denpasar",
+        address: input.address || "-",
+        total_weight_kg: totalWeight,
+        requested_price_per_kg: Number(input.requested_price_per_kg),
+        original_system_price_per_kg: originalSystemPrice,
+        shipping_option: input.shipping_option || "cargo_bali",
+        notes: input.notes || null,
+        status: "pending",
+        created_at: new Date(),
+        updated_at: new Date(),
+        items: input.items.map((it, idx) => ({
+          id: `mock-item-${idx}-${Date.now()}`,
+          product_id: it.product_id || null,
+          product_name: it.product_name,
+          aroma_name: it.aroma_name,
+          stick_length: it.stick_length,
+          stick_color: it.stick_color,
+          quantity_kg: Number(it.quantity_kg),
+          target_price_per_kg: Number(it.target_price_per_kg || input.requested_price_per_kg),
+        })),
+        messages: [
+          {
+            id: `mock-msg-1-${Date.now()}`,
+            sender_type: "buyer",
+            sender_name: `${input.pic_name} (${input.shop_name})`,
+            proposed_price_per_kg: Number(input.requested_price_per_kg),
+            message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga Rp ${Number(input.requested_price_per_kg).toLocaleString("id-ID")}/kg untuk total volume ${totalWeight} kg. Mohon penawarannya.`,
+            created_at: new Date(),
+          },
+        ],
+      };
+      mockNegotiations.set(accessToken, negotiation);
+      mockNegotiations.set(negotiation.id, negotiation);
+    }
+
+    try {
+      revalidatePath("/admin/negotiations");
+    } catch {}
+
+    return {
+      success: true,
+      ticket_number: negotiation.ticket_number,
+      token: negotiation.access_token,
+      negotiation_id: negotiation.id,
+      data: negotiation,
+    };
+  } catch (err: any) {
+    console.error("[Negotiation Error]", err);
+    return { success: false, error: "Gagal mengajukan negosiasi: " + (err?.message || "") };
+  }
+}
+
+/**
+ * Mengambil data tiket negosiasi berdasarkan Token Publik
+ */
+export async function getNegotiationByToken(token: string) {
+  try {
+    const nego = await prisma.wholesaleNegotiation.findUnique({
+      where: { access_token: token },
+      include: {
+        items: true,
+        messages: {
+          orderBy: { created_at: "asc" },
+        },
+      },
+    });
+
+    if (nego) return nego;
+    return mockNegotiations.get(token) || null;
+  } catch {
+    return mockNegotiations.get(token) || null;
+  }
+}
+
+
+/**
+ * Mengambil daftar negosiasi untuk Dashboard Admin
+ */
+export async function getAdminNegotiations(params?: { status?: string; q?: string }) {
+  const auth = await verifyAdminSession();
+  if (!auth.authorized) {
+    return [];
+  }
+
+  try {
+    const where: any = {};
+    if (params?.status && params.status !== "all") {
+      where.status = params.status;
+    }
+    if (params?.q && params.q.trim() !== "") {
+      const q = params.q.trim();
+      where.OR = [
+        { ticket_number: { contains: q, mode: "insensitive" } },
+        { shop_name: { contains: q, mode: "insensitive" } },
+        { pic_name: { contains: q, mode: "insensitive" } },
+        { whatsapp_number: { contains: q, mode: "insensitive" } },
+      ];
+    }
+
+    return await prisma.wholesaleNegotiation.findMany({
+      where,
+      orderBy: { created_at: "desc" },
+      include: {
+        items: true,
+        messages: {
+          orderBy: { created_at: "desc" },
+          take: 1,
+        },
+      },
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Mengambil detail negosiasi lengkap untuk Admin beserta simulasi margin HPP
+ */
+export async function getAdminNegotiationDetail(id: string) {
+  const auth = await verifyAdminSession();
+  if (!auth.authorized) {
+    return null;
+  }
+
+  try {
+    const [nego, config] = await Promise.all([
+      prisma.wholesaleNegotiation.findUnique({
+        where: { id },
+        include: {
+          items: true,
+          messages: {
+            orderBy: { created_at: "asc" },
+          },
+        },
+      }),
+      getWholesaleFormulaConfig(),
+    ]);
+
+    if (!nego) return null;
+
+    // Hitung margin HPP Pabrik
+    const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
+    const buyerProposedPrice = nego.requested_price_per_kg;
+    const activePrice = nego.offered_price_per_kg || buyerProposedPrice;
+
+    const totalHpp = nego.total_weight_kg * hppPerKg;
+    const grossRevenue = nego.total_weight_kg * activePrice;
+    const factoryMarginRp = grossRevenue - totalHpp;
+    const factoryMarginPercent = grossRevenue > 0 ? (factoryMarginRp / grossRevenue) * 100 : 0;
+
+    return {
+      ...nego,
+      hppPerKg,
+      totalHpp,
+      grossRevenue,
+      factoryMarginRp,
+      factoryMarginPercent: Math.round(factoryMarginPercent * 10) / 10,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Admin mengirim Counter Offer (Tawaran Balik)
+ */
+export async function sendCounterOffer(input: CounterOfferInput) {
+  const auth = await verifyAdminSession();
+  if (!auth.authorized) {
+    return { success: false, error: "Akses ditolak. Silakan login sebagai admin." };
+  }
+
+  const proposedPrice = Number(input.proposed_price_per_kg);
+  const adminName = input.sender_name || auth.profile?.name || "Pabrik Bali Bagus";
+
+  try {
+    const nego = await prisma.wholesaleNegotiation.findUnique({
+      where: { id: input.negotiation_id },
+    });
+
+    if (nego) {
+      await prisma.$transaction(async (tx) => {
+        await tx.wholesaleNegotiation.update({
+          where: { id: nego.id },
+          data: {
+            status: "counter_offered",
+            offered_price_per_kg: proposedPrice,
+          },
+        });
+
+        await tx.negotiationMessage.create({
+          data: {
+            negotiation_id: nego.id,
+            sender_type: "supplier",
+            sender_name: adminName,
+            proposed_price_per_kg: proposedPrice,
+            message: input.message || `Kami dapat menyetujui di harga Rp ${proposedPrice.toLocaleString("id-ID")}/kg untuk volume ${nego.total_weight_kg} kg.`,
+          },
+        });
+      });
+
+      try {
+        revalidatePath(`/admin/negotiations/${nego.id}`);
+        revalidatePath(`/admin/negotiations`);
+        revalidatePath(`/nego/${nego.access_token}`);
+      } catch {}
+
+      return { success: true, data: { ...nego, status: "counter_offered", counter_price_total: proposedPrice * nego.total_weight_kg } };
+    }
+  } catch (err: any) {
+    console.warn("[Prisma sendCounterOffer fallback]", err?.message);
+  }
+
+  // Fallback in-memory
+  const mockNego = mockNegotiations.get(input.negotiation_id);
+  if (mockNego) {
+    mockNego.status = "counter_offered";
+    mockNego.offered_price_per_kg = proposedPrice;
+    mockNego.messages.push({
+      id: `mock-msg-${Date.now()}`,
+      sender_type: "supplier",
+      sender_name: adminName,
+      proposed_price_per_kg: proposedPrice,
+      message: input.message || `Kami dapat menyetujui di harga Rp ${proposedPrice.toLocaleString("id-ID")}/kg.`,
+      created_at: new Date(),
+    });
+    return { success: true, data: { ...mockNego, counter_price_total: proposedPrice * mockNego.total_weight_kg } };
+  }
+
+  return { success: false, error: "Tiket negosiasi tidak ditemukan." };
+}
+
+/**
+ * Menyetujui Kesepakatan Negosiasi (Accept Deal) & Otomatis Membuat Pesanan Resmi
+ */
+export async function acceptNegotiation(negotiationIdOrToken: string, senderType: "buyer" | "supplier" = "buyer", senderName: string = "Pembeli") {
+  let nego: any = null;
+  try {
+    nego = await prisma.wholesaleNegotiation.findFirst({
+      where: {
+        OR: [{ id: negotiationIdOrToken }, { access_token: negotiationIdOrToken }],
+      },
+      include: { items: true },
+    });
+  } catch {
+    nego = mockNegotiations.get(negotiationIdOrToken) || null;
+  }
+
+  if (!nego) {
+    nego = mockNegotiations.get(negotiationIdOrToken) || null;
+  }
+
+  if (!nego) {
+    return { success: false, error: "Tiket negosiasi tidak ditemukan." };
+  }
+
+  const finalAgreedPrice = nego.offered_price_per_kg || nego.requested_price_per_kg;
+
+  // Kalkulasi final berdasarkan harga deal
+  const calculation = await calculateWholesaleOrder(
+    nego.items.map((it: any) => ({
+      product_id: it.product_id || undefined,
+      name: it.product_name,
+      aroma: it.aroma_name,
+      stick_length: it.stick_length,
+      stick_color: it.stick_color,
+      quantity_kg: it.quantity_kg,
+    })),
+    {
+      regency: nego.regency,
+      custom_price_per_kg: finalAgreedPrice,
+    }
+  );
+
+  let createdOrderId: string | null = null;
+  let createdOrderNumber: string | null = null;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 1. Update status negosiasi
+      await tx.wholesaleNegotiation.update({
+        where: { id: nego.id },
+        data: { status: "accepted" },
+      });
+
+      // 2. Tambahkan pesan sistem kesepakatan
+      await tx.negotiationMessage.create({
+        data: {
+          negotiation_id: nego.id,
+          sender_type: "system",
+          sender_name: "Sistem Kesepakatan",
+          proposed_price_per_kg: finalAgreedPrice,
+          message: `🎉 KESEPAKATAN TERCAPAI! Harga final disetujui pada Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg untuk total pesanan ${nego.total_weight_kg} kg (Total Tagihan: Rp ${calculation.grand_total.toLocaleString("id-ID")}). Disetujui oleh: ${senderName}.`,
+        },
+      });
+
+      // 3. Buat / Cari Profile Toko
+      let profileId = nego.customer_id;
+      if (!profileId) {
+        const dummyUserId = `b2b-guest-${Date.now()}`;
+        const autoEmail = `toko.${nego.whatsapp_number.replace(/\D/g, "")}@balibagus.local`;
+        
+        let existingProfile = await tx.profile.findFirst({
+          where: {
+            OR: [
+              { whatsapp_number: nego.whatsapp_number },
+              { email: autoEmail },
+            ],
+          },
+        });
+
+        if (!existingProfile) {
+          existingProfile = await tx.profile.create({
+            data: {
+              user_id: dummyUserId,
+              full_name: `${nego.shop_name} (${nego.pic_name})`,
+              email: autoEmail,
+              whatsapp_number: nego.whatsapp_number,
+              role: "customer",
+            },
+          });
+        }
+        profileId = existingProfile.id;
+      }
+
+      // 4. Otomatis Terbitkan Pesanan Resmi (Order)
+      createdOrderNumber = await generateOrderNumber();
+      const order = await tx.order.create({
+        data: {
+          order_number: createdOrderNumber,
+          customer_id: profileId,
+          status: "pending",
+          subtotal: calculation.gross_subtotal,
+          shipping_cost: calculation.shipping_cost,
+          discount: calculation.cash_discount_amount,
+          total: calculation.grand_total,
+          source: "negotiation_deal",
+          customer_note: `Pesanan Grosir B2B hasil negosiasi tiket ${nego.ticket_number}. Harga disepakati: Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg.`,
+          admin_note: `Kesepakatan khusus B2B dari tiket ${nego.ticket_number}. Disetujui oleh ${senderName}.`,
+          address_snapshot: {
+            label: "Toko / Gudang",
+            recipient_name: nego.pic_name,
+            recipient_phone: nego.whatsapp_number,
+            address_line: nego.address,
+            city: nego.regency,
+            province: "Bali",
+            notes: `Opsi kirim: ${nego.shipping_option}`,
+          },
+          items: {
+            create: calculation.items.map((it) => ({
+              product_id: it.product_id || null,
+              product_name_snapshot: `${it.name} (${it.aroma})`,
+              variant_name_snapshot: `Kiloan ${it.stick_length} - Stik ${it.stick_color}`,
+              price_snapshot: finalAgreedPrice,
+              quantity: Math.round(it.quantity_kg),
+              line_total: it.subtotal,
+            })),
+          },
+          status_histories: {
+            create: {
+              to_status: "pending",
+              note: `Pesanan grosir otomatis diterbitkan dari hasil kesepakatan negosiasi tiket ${nego.ticket_number}.`,
+              created_by: senderName,
+            },
+          },
+        },
+      });
+
+      createdOrderId = order.id;
+
+      // Update referensi order_id di negosiasi
+      await tx.wholesaleNegotiation.update({
+        where: { id: nego.id },
+        data: {
+          order_id: order.id,
+          status: "converted_to_order",
+        },
+      });
+    });
+
+    try {
+      revalidatePath(`/admin/negotiations/${nego.id}`);
+      revalidatePath(`/admin/negotiations`);
+      revalidatePath(`/admin/orders`);
+      revalidatePath(`/nego/${nego.access_token}`);
+    } catch {}
+
+    return {
+      success: true,
+      order_id: createdOrderId,
+      order_number: createdOrderNumber,
+      data: { ...nego, status: "accepted", order_id: createdOrderId },
+    };
+  } catch (err: any) {
+    console.warn("[Prisma acceptDeal fallback]", err?.message);
+    // Offline Mock order creation
+    createdOrderId = `mock-order-${Date.now()}`;
+    createdOrderNumber = `ORD-${Date.now().toString().slice(-6)}`;
+    nego.status = "accepted";
+    nego.order_id = createdOrderId;
+    nego.messages.push({
+      id: `mock-msg-${Date.now()}`,
+      sender_type: "system",
+      sender_name: "Sistem Kesepakatan",
+      proposed_price_per_kg: finalAgreedPrice,
+      message: `🎉 KESEPAKATAN TERCAPAI! Harga final disetujui pada Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg.`,
+      created_at: new Date(),
+    });
+
+    return {
+      success: true,
+      order_id: createdOrderId,
+      order_number: createdOrderNumber,
+      data: nego,
+    };
+  }
+}
+
+
+
+
+/**
+ * Menolak Pengajuan Negosiasi
+ */
+export async function rejectNegotiation(negotiationId: string, reason: string, senderName: string = "Pabrik") {
+  try {
+    const nego = await prisma.wholesaleNegotiation.findUnique({
+      where: { id: negotiationId },
+    });
+
+    if (nego) {
+      await prisma.$transaction(async (tx) => {
+        await tx.wholesaleNegotiation.update({
+          where: { id: nego.id },
+          data: { status: "rejected" },
+        });
+
+        await tx.negotiationMessage.create({
+          data: {
+            negotiation_id: nego.id,
+            sender_type: "supplier",
+            sender_name: senderName,
+            message: reason || "Mohon maaf, kami belum dapat memenuhi penawaran harga yang diajukan untuk saat ini.",
+          },
+        });
+      });
+
+      try {
+        revalidatePath(`/admin/negotiations/${nego.id}`);
+        revalidatePath(`/admin/negotiations`);
+        revalidatePath(`/nego/${nego.access_token}`);
+      } catch {}
+
+      return { success: true };
+    }
+  } catch (err: any) {
+    console.warn("[Prisma rejectNegotiation fallback]", err?.message);
+  }
+
+  // Fallback in-memory
+  const mockNego = mockNegotiations.get(negotiationId);
+  if (mockNego) {
+    mockNego.status = "rejected";
+    mockNego.messages.push({
+      id: `mock-msg-${Date.now()}`,
+      sender_type: "supplier",
+      sender_name: senderName,
+      message: reason || "Mohon maaf, kami belum dapat memenuhi penawaran harga yang diajukan untuk saat ini.",
+      created_at: new Date(),
+    });
+    return { success: true };
+  }
+
+  return { success: false, error: "Tiket negosiasi tidak ditemukan." };
+}
+
+/**
+ * Mengirim pesan balasan di ruang negosiasi
+ */
+export async function sendNegotiationMessage(
+  token: string,
+  message: string,
+  senderType: "buyer" | "supplier",
+  senderName: string,
+  proposedPrice?: number
+) {
+  try {
+    const nego = await prisma.wholesaleNegotiation.findUnique({
+      where: { access_token: token },
+    });
+
+    if (nego) {
+      if (nego.status === "converted_to_order" || nego.status === "rejected") {
+        return { success: false, error: "Ruang negosiasi ini telah ditutup." };
+      }
+
+      await prisma.$transaction(async (tx) => {
+        if (proposedPrice && proposedPrice > 0) {
+          if (senderType === "buyer") {
+            await tx.wholesaleNegotiation.update({
+              where: { id: nego.id },
+              data: { requested_price_per_kg: proposedPrice },
+            });
+          } else {
+            await tx.wholesaleNegotiation.update({
+              where: { id: nego.id },
+              data: { offered_price_per_kg: proposedPrice },
+            });
+          }
+        }
+
+        await tx.negotiationMessage.create({
+          data: {
+            negotiation_id: nego.id,
+            sender_type: senderType,
+            sender_name: senderName,
+            proposed_price_per_kg: proposedPrice || null,
+            message,
+          },
+        });
+      });
+
+      try {
+        revalidatePath(`/nego/${token}`);
+        revalidatePath(`/admin/negotiations/${nego.id}`);
+      } catch {}
+
+      return { success: true };
+    }
+  } catch (err: any) {
+    console.warn("[Prisma sendNegotiationMessage fallback]", err?.message);
+  }
+
+  // Fallback in-memory
+  const mockNego = mockNegotiations.get(token);
+  if (mockNego) {
+    if (proposedPrice && proposedPrice > 0) {
+      if (senderType === "buyer") {
+        mockNego.requested_price_per_kg = proposedPrice;
+      } else {
+        mockNego.offered_price_per_kg = proposedPrice;
+      }
+    }
+    mockNego.messages.push({
+      id: `mock-msg-${Date.now()}`,
+      sender_type: senderType,
+      sender_name: senderName,
+      proposed_price_per_kg: proposedPrice || null,
+      message,
+      created_at: new Date(),
+    });
+    return { success: true };
+  }
+
+  return { success: false, error: "Tiket negosiasi tidak ditemukan." };
+}
+

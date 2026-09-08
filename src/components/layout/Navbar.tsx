@@ -41,6 +41,15 @@ export async function Navbar() {
           <Link href="/katalog" className="hover:text-primary transition">
             Katalog Dupa
           </Link>
+          <Link
+            href="/grosir"
+            className="hover:text-primary transition font-bold text-primary flex items-center gap-1.5"
+          >
+            <span>Grosir Kiloan (B2B)</span>
+            <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-primary text-white uppercase font-bold">
+              Bali
+            </span>
+          </Link>
           <Link href="/cara-pesan" className="hover:text-primary transition">
             Cara Pesan
           </Link>

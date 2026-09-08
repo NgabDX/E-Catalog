@@ -14,6 +14,7 @@ interface ToastMessage {
 
 interface ToastContextType {
   toast: (message: string, type?: ToastType) => void;
+  showToast: (message: string, type?: ToastType) => void;
   success: (message: string) => void;
   error: (message: string) => void;
   info: (message: string) => void;
@@ -38,6 +39,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const value = {
     toast: showToast,
+    showToast,
     success: (msg: string) => showToast(msg, "success"),
     error: (msg: string) => showToast(msg, "error"),
     info: (msg: string) => showToast(msg, "info"),

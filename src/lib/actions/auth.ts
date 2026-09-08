@@ -113,25 +113,29 @@ export async function getCurrentAdmin() {
  * Server helper untuk memeriksa sesi customer saat ini
  */
 export async function getCurrentCustomer(): Promise<CurrentCustomerResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
 
-  if (error || !user) {
+    if (error || !user) {
+      return { authorized: false, user: null, profile: null };
+    }
+
+    const profile = await prisma.profile.findUnique({
+      where: { user_id: user.id },
+    });
+
+    if (!profile || profile.role !== "customer") {
+      return { authorized: false, user: null, profile: null };
+    }
+
+    return { authorized: true, user, profile };
+  } catch {
     return { authorized: false, user: null, profile: null };
   }
-
-  const profile = await prisma.profile.findUnique({
-    where: { user_id: user.id },
-  });
-
-  if (!profile || profile.role !== "customer") {
-    return { authorized: false, user: null, profile: null };
-  }
-
-  return { authorized: true, user, profile };
 }
 
 /**
