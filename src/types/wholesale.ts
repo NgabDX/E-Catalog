@@ -50,6 +50,9 @@ export interface WholesaleCalculationResult {
   items: Array<WholesaleOrderItem & {
     price_per_kg: number;
     subtotal: number;
+    hpp_per_kg?: number;
+    item_profit?: number;
+    item_margin_pct?: number;
   }>;
   total_weight_kg: number;
   active_tier: WholesaleTierItem | null;
@@ -77,7 +80,7 @@ export interface CreateNegotiationInput {
   regency: string;
   address: string;
   shipping_option: string;
-  requested_price_per_kg: number;
+  requested_price_per_kg?: number; // Nilai rata-rata tertimbang
   notes?: string | null;
   items: Array<{
     product_id?: string;
@@ -86,13 +89,19 @@ export interface CreateNegotiationInput {
     stick_length: string;
     stick_color: string;
     quantity_kg: number;
-    target_price_per_kg: number;
+    target_price_per_kg: number; // Harga tawaran per aroma spesifik
   }>;
+}
+
+export interface CounterOfferItemInput {
+  item_id: string;
+  offered_price_per_kg: number;
 }
 
 export interface CounterOfferInput {
   negotiation_id: string;
-  proposed_price_per_kg: number;
+  proposed_price_per_kg?: number;
+  items?: CounterOfferItemInput[]; // Tawaran balik per jenis aroma
   message: string;
   sender_name?: string;
 }
@@ -101,7 +110,9 @@ export interface RespondNegotiationStatusInput {
   negotiation_id: string;
   action: "accept" | "reject" | "counter";
   proposed_price_per_kg?: number;
+  items?: CounterOfferItemInput[];
   message?: string;
   sender_type: "buyer" | "supplier";
   sender_name: string;
 }
+

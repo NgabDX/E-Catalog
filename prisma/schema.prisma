@@ -434,6 +434,7 @@ model WholesaleNegotiationItem {
   stick_color         String
   quantity_kg         Float
   target_price_per_kg Float
+  offered_price_per_kg Float?
   created_at          DateTime             @default(now())
 
   negotiation         WholesaleNegotiation @relation(fields: [negotiation_id], references: [id], onDelete: Cascade)
@@ -441,6 +442,7 @@ model WholesaleNegotiationItem {
 
   @@map("wholesale_negotiation_items")
 }
+
 
 model NegotiationMessage {
   id                   String               @id @default(cuid())

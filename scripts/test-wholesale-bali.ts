@@ -52,7 +52,8 @@ async function runTests() {
   console.log('✅ TEST 2 PASSED: Bali regency freight logic, free shipping threshold, and bonus tester verified.\n');
 
   // TEST 3: Negotiation Lifecycle & Deal Flow
-  console.log('--- TEST 3: B2B Negotiation Flow (Create -> Counter -> Message -> Accept Deal) ---');
+  // TEST 3: Itemized Multi-Product Negotiation Lifecycle & Deal Flow
+  console.log('--- TEST 3: Itemized Multi-Product B2B Negotiation Flow ---');
 
   const negoResult = await createWholesaleNegotiation({
     shop_name: 'Toko Manik Galih Sukawati',
@@ -60,12 +61,11 @@ async function runTests() {
     whatsapp_number: '081234567890',
     regency: 'Gianyar',
     address: 'Jl. Raya Sukawati No. 88, Gianyar, Bali',
-    requested_price_per_kg: 55000,
     shipping_option: 'cargo_bali',
     notes: 'Mohon diskon spesial langganan untuk toko dupa di Sukawati Gianyar',
     items: [
-      { product_name: 'Dupa Cendana Bali Kiloan', aroma_name: 'Cendana Super', stick_length: '28cm', stick_color: 'Coklat', quantity_kg: 30, target_price_per_kg: 55000 },
-      { product_name: 'Dupa Melati Keraton Kiloan', aroma_name: 'Melati Keraton', stick_length: '32cm', stick_color: 'Hitam', quantity_kg: 20, target_price_per_kg: 55000 },
+      { product_name: 'Dupa Cendana Bali Kiloan', aroma_name: 'Cendana Super', stick_length: '28cm', stick_color: 'Coklat', quantity_kg: 30, target_price_per_kg: 56000 },
+      { product_name: 'Dupa Melati Keraton Kiloan', aroma_name: 'Melati Keraton', stick_length: '32cm', stick_color: 'Hitam', quantity_kg: 20, target_price_per_kg: 52000 },
     ],
   });
 
@@ -74,16 +74,23 @@ async function runTests() {
   }
 
   const nego = negoResult.data;
-  console.log(`1. Created Negotiation Ticket: ${nego.ticket_number} (ID: ${nego.id})`);
+  console.log(`1. Created Itemized Negotiation Ticket: ${nego.ticket_number} (ID: ${nego.id})`);
   console.log(`   Access Token: ${nego.access_token}`);
-  console.log(`   Buyer Requested: Rp ${nego.requested_price_per_kg?.toLocaleString('id-ID')}/kg for ${nego.total_weight_kg} kg`);
+  console.log(`   Weighted Average Requested Price: Rp ${nego.requested_price_per_kg?.toLocaleString('id-ID')}/kg for ${nego.total_weight_kg} kg`);
+  console.log(`   Item 1: ${nego.items[0].product_name} -> Rp ${nego.items[0].target_price_per_kg?.toLocaleString('id-ID')}/kg`);
+  console.log(`   Item 2: ${nego.items[1].product_name} -> Rp ${nego.items[1].target_price_per_kg?.toLocaleString('id-ID')}/kg`);
+
+  // Expected weighted avg = (30 * 56000 + 20 * 52000) / 50 = (1680000 + 1040000) / 50 = 2720000 / 50 = 54400
+  if (nego.requested_price_per_kg !== 54400) {
+    throw new Error(`Weighted average mismatch: expected 54400, got ${nego.requested_price_per_kg}`);
+  }
 
   // Retrieve by token (Buyer View)
   const buyerView = await getNegotiationByToken(nego.access_token);
   if (!buyerView) {
     throw new Error('Buyer failed to fetch negotiation by token');
   }
-  console.log(`2. Buyer Room Access Verified: Status = ${buyerView.status}`);
+  console.log(`2. Buyer Room Access Verified: Status = ${buyerView.status}, Items = ${buyerView.items.length}`);
 
   // Buyer sends a chat message in negotiation room
   const msgResult = await sendNegotiationMessage(
@@ -95,18 +102,28 @@ async function runTests() {
   if (!msgResult.success) throw new Error(`Failed to send message: ${msgResult.error}`);
   console.log('3. Buyer sent follow-up note in negotiation room.');
 
-  // Factory sends Counter Offer (Admin View)
+  // Factory sends Itemized Counter Offer (Admin View)
+  // Cendana 30kg: 56.000 -> 58.000/kg (HPP 38.000, Laba = 30 * 20.000 = 600.000)
+  // Melati 20kg:  52.000 -> 54.000/kg (HPP 38.000, Laba = 20 * 16.000 = 320.000)
   const counterResult = await sendCounterOffer({
     negotiation_id: nego.id,
-    proposed_price_per_kg: 58000,
-    message: 'Kami berikan harga terbaik pabrik Rp 58.000/kg + gratis ongkir Gianyar + bonus 1kg tester dupa.',
+    items: [
+      { item_id: nego.items[0].id, offered_price_per_kg: 58000 },
+      { item_id: nego.items[1].id, offered_price_per_kg: 54000 },
+    ],
+    message: 'Kami berikan harga terbaik pabrik untuk Cendana Rp 58k & Melati Rp 54k + gratis ongkir Gianyar + bonus 1kg tester dupa.',
     sender_name: 'Manajer Penjualan Pabrik Bali Bagus',
   });
 
   if (!counterResult.success || !counterResult.data) {
     throw new Error(`Failed to send counter offer: ${counterResult.error}`);
   }
-  console.log(`4. Factory Counter Offer Sent: Status = ${counterResult.data.status}, Counter Price = Rp ${counterResult.data.offered_price_per_kg?.toLocaleString('id-ID')}/kg`);
+  console.log(`4. Factory Sent Itemized Counter Offer: Status = ${counterResult.data.status}`);
+  // Expected weighted counter avg = (30 * 58000 + 20 * 54000) / 50 = (1740000 + 1080000) / 50 = 2820000 / 50 = 56400
+  console.log(`   New Weighted Average Counter Price = Rp ${counterResult.data.offered_price_per_kg?.toLocaleString('id-ID')}/kg`);
+  if (counterResult.data.offered_price_per_kg !== 56400) {
+    throw new Error(`Counter average mismatch: expected 56400, got ${counterResult.data.offered_price_per_kg}`);
+  }
 
   // Buyer accepts the counter offer
   const acceptResult = await acceptNegotiation(nego.access_token, 'buyer', 'Wayan Sudirta (Toko Manik Galih)');
@@ -114,9 +131,9 @@ async function runTests() {
     throw new Error(`Failed to accept negotiation: ${acceptResult.error}`);
   }
   console.log(`5. Deal Accepted: Status = ${acceptResult.data.status}`);
-  console.log(`6. Official Order Converted: Order ID = ${acceptResult.data.order_id}`);
+  console.log(`6. Official Order Converted with Itemized Prices: Order ID = ${acceptResult.data.order_id}`);
 
-  console.log('✅ TEST 3 PASSED: Full negotiation lifecycle, 2-way bargaining, and order conversion verified.\n');
+  console.log('✅ TEST 3 PASSED: Itemized multi-product negotiation, per-item counter offer, and conversion verified.\n');
 
   console.log('=================================================================');
   console.log('🎉 ALL B2B WHOLESALE & NEGOTIATION TESTS PASSED 100% (BALI SCOPE)');

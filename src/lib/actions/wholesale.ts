@@ -269,7 +269,8 @@ export async function calculateWholesaleOrder(
   options?: {
     regency?: string;
     is_cash_payment?: boolean;
-    custom_price_per_kg?: number | null; // Digunakan saat deal negosiasi disetujui
+    custom_price_per_kg?: number | null; // Digunakan saat deal negosiasi global
+    custom_item_prices?: Record<string, number>; // Digunakan saat deal negosiasi per item
   }
 ): Promise<WholesaleCalculationResult> {
   const [config, tiers, zones] = await Promise.all([
@@ -295,6 +296,8 @@ export async function calculateWholesaleOrder(
     activeTier = total_weight_kg > 0 ? activeTiers[activeTiers.length - 1] : activeTiers[0];
   }
 
+  const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
+
   // 2. Kalkulasi harga tiap item
   const processedItems = items.map((item) => {
     const qty = Number(item.quantity_kg) || 0;
@@ -309,18 +312,31 @@ export async function calculateWholesaleOrder(
       unitPrice = itemTier.price_per_kg;
     }
 
-    // Override jika ada custom negotiated price
-    if (options?.custom_price_per_kg && options.custom_price_per_kg > 0) {
+    // Override jika ada harga khusus per item ID / nama
+    const itemKey = item.product_id || item.name || item.aroma;
+    if (options?.custom_item_prices && itemKey && options.custom_item_prices[itemKey]) {
+      unitPrice = options.custom_item_prices[itemKey];
+    } else if (item.base_price_per_kg && item.base_price_per_kg > 0) {
+      unitPrice = item.base_price_per_kg;
+    } else if (options?.custom_price_per_kg && options.custom_price_per_kg > 0) {
       unitPrice = options.custom_price_per_kg;
     }
 
     const subtotal = qty * unitPrice;
+    const itemCost = qty * hppPerKg;
+    const itemProfit = Math.max(0, subtotal - itemCost);
+    const itemMarginPct = subtotal > 0 ? (itemProfit / subtotal) * 100 : 0;
+
     return {
       ...item,
       price_per_kg: unitPrice,
       subtotal,
+      hpp_per_kg: hppPerKg,
+      item_profit: itemProfit,
+      item_margin_pct: Math.round(itemMarginPct * 10) / 10,
     };
   });
+
 
   const gross_subtotal = processedItems.reduce((sum, it) => sum + it.subtotal, 0);
 

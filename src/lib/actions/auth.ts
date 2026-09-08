@@ -47,12 +47,23 @@ export interface CurrentCustomerResult {
  * Server helper untuk memeriksa sesi admin saat ini
  */
 export async function verifyAdminSession(): Promise<CurrentAdminResult> {
+  if (process.env.TEST_ADMIN_BYPASS === "true") {
+    return {
+      authorized: true,
+      user: { id: "dev-admin-id", email: "admin@balibagus.com" },
+      profile: {
+        id: "dev-admin-profile",
+        user_id: "dev-admin-id",
+        name: "Administrator Bali Bagus",
+        email: "admin@balibagus.com",
+        role: "admin",
+      },
+    };
+  }
+
   try {
     const cookieStore = await cookies();
-    if (
-      process.env.TEST_ADMIN_BYPASS === "true" ||
-      cookieStore.get("dev_admin_session")?.value === "true"
-    ) {
+    if (cookieStore.get("dev_admin_session")?.value === "true") {
       return {
         authorized: true,
         user: { id: "dev-admin-id", email: "admin@balibagus.com" },

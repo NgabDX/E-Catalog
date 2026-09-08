@@ -189,25 +189,65 @@ export function NegotiationRoomClient({ negotiation: initialData }: Props) {
         </div>
       </div>
 
-      {/* Rincian Item Dupa */}
+      {/* Rincian Item Dupa (Itemized Multi-Product Breakdown) */}
       <div className="bg-canvas-card rounded-2xl border border-canvas-border overflow-hidden shadow-xs">
-        <div className="p-4 bg-canvas-light border-b border-canvas-border font-serif font-bold text-ink text-xs">
-          Rincian Varian Aroma Dupa Kiloan yang Dinegosiasikan
+        <div className="p-4 bg-canvas-light border-b border-canvas-border flex justify-between items-center text-xs">
+          <span className="font-serif font-bold text-ink">
+            Rincian Harga & Varian Aroma Dupa ({nego.items.length} Jenis Produk)
+          </span>
+          <span className="font-bold text-primary">
+            Total: {nego.total_weight_kg} Kg
+          </span>
         </div>
-        <div className="divide-y divide-canvas-border">
-          {nego.items.map((it: any) => (
-            <div key={it.id} className="p-4 flex items-center justify-between text-xs">
-              <div className="space-y-0.5">
-                <div className="font-bold text-ink">{it.product_name}</div>
-                <div className="text-ink-muted">
-                  Aroma: <strong className="text-ink">{it.aroma_name}</strong> | Stik {it.stick_color} ({it.stick_length})
-                </div>
-              </div>
-              <div className="text-right font-bold text-ink text-sm">
-                {it.quantity_kg} Kg
-              </div>
-            </div>
-          ))}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-canvas-light text-ink-subtle uppercase text-[10px] tracking-wider border-b border-canvas-border">
+              <tr>
+                <th className="p-3.5">Varian Aroma</th>
+                <th className="p-3.5 text-center">Volume</th>
+                <th className="p-3.5 text-right">Target Toko</th>
+                <th className="p-3.5 text-right">Tawaran Pabrik</th>
+                <th className="p-3.5 text-right">Subtotal</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-canvas-border">
+              {nego.items.map((it: any) => {
+                const hasCounter = it.offered_price_per_kg !== null && it.offered_price_per_kg !== undefined;
+                const activeItemPrice = hasCounter ? it.offered_price_per_kg : (it.target_price_per_kg || nego.requested_price_per_kg);
+                const itemSubtotal = it.quantity_kg * activeItemPrice;
+
+                return (
+                  <tr key={it.id} className="hover:bg-canvas-light/60 transition">
+                    <td className="p-3.5">
+                      <div className="font-bold text-ink">{it.product_name}</div>
+                      <div className="text-ink-muted text-[11px]">
+                        Aroma: <strong className="text-ink">{it.aroma_name}</strong> | Stik {it.stick_color} ({it.stick_length})
+                      </div>
+                    </td>
+                    <td className="p-3.5 text-center font-bold text-ink">
+                      {it.quantity_kg} Kg
+                    </td>
+                    <td className="p-3.5 text-right font-medium text-ink">
+                      {formatRupiah(it.target_price_per_kg || nego.requested_price_per_kg)}/kg
+                    </td>
+                    <td className="p-3.5 text-right">
+                      {hasCounter ? (
+                        <span className="font-bold text-primary">
+                          {formatRupiah(it.offered_price_per_kg)}/kg
+                        </span>
+                      ) : (
+                        <span className="text-ink-subtle text-[11px] italic">Menunggu respon</span>
+                      )}
+                    </td>
+                    <td className="p-3.5 text-right font-bold text-ink">
+                      {formatRupiah(itemSubtotal)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 

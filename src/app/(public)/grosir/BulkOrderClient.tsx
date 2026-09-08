@@ -122,10 +122,28 @@ export function BulkOrderClient({
   const [picName, setPicName] = useState("");
   const [buyerWa, setBuyerWa] = useState("");
   const [buyerAddress, setBuyerAddress] = useState("");
-  const [targetPrice, setTargetPrice] = useState<number>(50000);
+  const [itemTargetPrices, setItemTargetPrices] = useState<Record<string, number>>({});
+  const [flatTargetPrice, setFlatTargetPrice] = useState<number>(55000);
   const [shippingOption, setShippingOption] = useState("cargo_bali");
   const [negoNotes, setNegoNotes] = useState("");
   const [isSubmittingNego, setIsSubmittingNego] = useState(false);
+
+  // Initialize item target prices when active tier updates
+  useEffect(() => {
+    if (calcResult?.active_tier) {
+      const defaultPrice = Math.max(45000, calcResult.active_tier.price_per_kg - 4000);
+      setFlatTargetPrice(defaultPrice);
+      setItemTargetPrices((prev) => {
+        const next: Record<string, number> = { ...prev };
+        PRESET_DUPA_GROSIR.forEach((item) => {
+          if (!next[item.id]) {
+            next[item.id] = defaultPrice;
+          }
+        });
+        return next;
+      });
+    }
+  }, [calcResult?.active_tier?.price_per_kg]);
 
   // Re-calculate order whenever quantities, regency, or cash toggle changes
   const runCalculation = async () => {
@@ -146,9 +164,6 @@ export function BulkOrderClient({
       });
 
       setCalcResult(result);
-      if (result.active_tier && !targetPrice) {
-        setTargetPrice(result.active_tier.price_per_kg - 3000);
-      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -229,6 +244,23 @@ export function BulkOrderClient({
     window.open(`https://wa.me/${cleanWa}?text=${encoded}`, "_blank");
   };
 
+  const handleApplyFlatTarget = (price: number) => {
+    setFlatTargetPrice(price);
+    const updated: Record<string, number> = {};
+    PRESET_DUPA_GROSIR.forEach((item) => {
+      updated[item.id] = price;
+    });
+    setItemTargetPrices(updated);
+    showToast(`Target harga Rp ${price.toLocaleString("id-ID")}/kg diterapkan ke semua varian`, "info");
+  };
+
+  const handleItemTargetChange = (id: string, val: number) => {
+    setItemTargetPrices((prev) => ({
+      ...prev,
+      [id]: Math.max(0, val),
+    }));
+  };
+
   // Submit Negotiation
   const handleSubmitNegotiation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,15 +276,22 @@ export function BulkOrderClient({
 
     setIsSubmittingNego(true);
     try {
-      const activeItems = PRESET_DUPA_GROSIR.map((item) => ({
-        product_id: item.id,
-        product_name: item.name,
-        aroma_name: item.aroma,
-        stick_length: item.stick_length,
-        stick_color: item.stick_color,
-        quantity_kg: quantities[item.id] || 0,
-        target_price_per_kg: targetPrice,
-      })).filter((it) => it.quantity_kg > 0);
+      const activeItems = PRESET_DUPA_GROSIR.map((item) => {
+        const qty = quantities[item.id] || 0;
+        const target = itemTargetPrices[item.id] || flatTargetPrice || 55000;
+        return {
+          product_id: item.id,
+          product_name: item.name,
+          aroma_name: item.aroma,
+          stick_length: item.stick_length,
+          stick_color: item.stick_color,
+          quantity_kg: qty,
+          target_price_per_kg: target,
+        };
+      }).filter((it) => it.quantity_kg > 0);
+
+      const totalTargetVal = activeItems.reduce((s, it) => s + (it.target_price_per_kg * it.quantity_kg), 0);
+      const avgTarget = Math.round(totalTargetVal / (totalWeight || 1));
 
       const res = await createWholesaleNegotiation({
         shop_name: shopName,
@@ -261,7 +300,7 @@ export function BulkOrderClient({
         regency: selectedRegency,
         address: buyerAddress || `Kabupaten ${selectedRegency}, Bali`,
         shipping_option: shippingOption,
-        requested_price_per_kg: targetPrice,
+        requested_price_per_kg: avgTarget,
         notes: negoNotes,
         items: activeItems,
       });
@@ -277,6 +316,16 @@ export function BulkOrderClient({
       setIsSubmittingNego(false);
     }
   };
+
+  // Negotiation Modal Preview Calculations
+  const activeSelectedItems = PRESET_DUPA_GROSIR.filter((item) => (quantities[item.id] || 0) > 0);
+  const modalTargetTotal = activeSelectedItems.reduce(
+    (s, it) => s + ((itemTargetPrices[it.id] || flatTargetPrice || 55000) * (quantities[it.id] || 0)),
+    0
+  );
+  const modalAvgTargetPrice = totalWeight > 0 ? Math.round(modalTargetTotal / totalWeight) : 0;
+  const modalNormalSubtotal = calcResult?.gross_subtotal || 0;
+  const modalPotentialSavings = Math.max(0, modalNormalSubtotal - modalTargetTotal);
 
   return (
     <div className="space-y-10 py-4">
@@ -604,7 +653,7 @@ export function BulkOrderClient({
                     className="w-full py-3 rounded-xl border border-primary/40 bg-primary/10 text-primary-on-dark font-semibold hover:bg-primary/20 transition flex items-center justify-center gap-2 text-xs"
                   >
                     <Handshake className="w-4 h-4" />
-                    <span>Ajukan Negosiasi / Penawaran Khusus</span>
+                    <span>Ajukan Negosiasi per Varian Aroma</span>
                   </button>
                 </div>
               </div>
@@ -613,19 +662,19 @@ export function BulkOrderClient({
         </div>
       </div>
 
-      {/* Modal: Ajukan Negosiasi Toko */}
+      {/* Modal: Ajukan Negosiasi Toko (Itemized Multi-Product) */}
       {isNegoModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-canvas-card rounded-3xl border border-canvas-border max-w-lg w-full p-6 sm:p-8 space-y-5 shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+          <div className="bg-canvas-card rounded-3xl border border-canvas-border max-w-2xl w-full p-6 sm:p-8 space-y-5 shadow-2xl animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center gap-2 text-primary">
               <Handshake className="w-6 h-6" />
               <h3 className="font-serif font-bold text-ink text-xl">
-                Ajukan Negosiasi Harga B2B
+                Ajukan Negosiasi Harga B2B (Itemized)
               </h3>
             </div>
 
             <p className="text-xs text-ink-muted leading-relaxed">
-              Memiliki rencana pemesanan rutin atau volume partai besar untuk toko Anda? Ajukan target harga per kilogram langsung ke manajemen pabrik.
+              Tentukan target harga per kilogram untuk setiap jenis varian dupa yang Anda pesan agar penawaran jelas dan disetujui lebih cepat oleh pabrik.
             </p>
 
             <form onSubmit={handleSubmitNegotiation} className="space-y-4 text-xs">
@@ -669,15 +718,72 @@ export function BulkOrderClient({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-semibold text-ink">Target Harga / Kg yang Diminta (Rp) *</label>
-                  <input
-                    type="number"
-                    required
-                    step={500}
-                    value={targetPrice}
-                    onChange={(e) => setTargetPrice(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-canvas-border bg-canvas-light font-bold text-primary focus:outline-none focus:border-primary"
-                  />
+                  <label className="font-semibold text-ink">Pilihan Pengiriman Kargo</label>
+                  <select
+                    value={shippingOption}
+                    onChange={(e) => setShippingOption(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-canvas-border bg-canvas-light focus:outline-none focus:border-primary"
+                  >
+                    <option value="cargo_bali">Ekspedisi Kargo Rekanan Bali</option>
+                    <option value="factory_fleet">Armada Rutin Pengantaran Pabrik</option>
+                    <option value="market_bus">Titip Angkutan / Truk Pasar (Terminal)</option>
+                    <option value="self_pickup">Ambil Sendiri di Gudang Pabrik (Rp 0)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Itemized Target Price Section */}
+              <div className="p-4 bg-canvas-light rounded-2xl border border-canvas-border space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-canvas-border pb-2">
+                  <span className="font-bold text-ink text-xs">
+                    Target Harga per Jenis Aroma ({activeSelectedItems.length} Varian Dipilih):
+                  </span>
+                  {/* Quick Flat Application */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-ink-muted">Set Cepat:</span>
+                    {[48000, 50000, 52000, 55000].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => handleApplyFlatTarget(p)}
+                        className="px-2 py-0.5 rounded bg-canvas-card border border-canvas-border text-[10px] font-semibold text-ink hover:border-primary transition"
+                      >
+                        Rp {p / 1000}k
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 divide-y divide-canvas-border">
+                  {activeSelectedItems.map((item) => {
+                    const qty = quantities[item.id] || 0;
+                    const currentTarget = itemTargetPrices[item.id] || flatTargetPrice || 55000;
+                    const normalPrice = calcResult?.active_tier?.price_per_kg || 85000;
+
+                    return (
+                      <div key={item.id} className="pt-2.5 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="font-bold text-ink">{item.name}</div>
+                          <div className="text-ink-muted text-[11px]">
+                            Aroma: <strong className="text-ink">{item.aroma}</strong> | Qty: <strong>{qty} Kg</strong>
+                            <span className="text-ink-subtle ml-2">(Normal: {formatRupiah(normalPrice)}/kg)</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-ink-subtle">Target (Rp/Kg):</span>
+                          <input
+                            type="number"
+                            step={500}
+                            required
+                            value={currentTarget}
+                            onChange={(e) => handleItemTargetChange(item.id, Number(e.target.value))}
+                            className="w-28 px-2.5 py-1 text-xs font-bold text-primary rounded-xl border border-canvas-border bg-canvas-card text-right focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -693,35 +799,22 @@ export function BulkOrderClient({
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-ink">Pilihan Pengiriman Kargo</label>
-                <select
-                  value={shippingOption}
-                  onChange={(e) => setShippingOption(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-canvas-border bg-canvas-light focus:outline-none focus:border-primary"
-                >
-                  <option value="cargo_bali">Ekspedisi Kargo Rekanan Bali</option>
-                  <option value="factory_fleet">Armada Rutin Pengantaran Pabrik</option>
-                  <option value="market_bus">Titip Angkutan / Truk Pasar (Terminal)</option>
-                  <option value="self_pickup">Ambil Sendiri di Gudang Pabrik (Rp 0)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
                 <label className="font-semibold text-ink">Catatan / Alasan Penawaran (Opsional)</label>
                 <textarea
                   rows={2}
-                  placeholder="Contoh: Kami siap repeat order 50kg tiap 2 minggu jika dapat harga ini..."
+                  placeholder="Contoh: Kami siap repeat order 50kg tiap 2 minggu jika deal harga ini..."
                   value={negoNotes}
                   onChange={(e) => setNegoNotes(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-canvas-border bg-canvas-light focus:outline-none focus:border-primary"
                 />
               </div>
 
+              {/* Ringkasan Pengajuan Target */}
               <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 text-[11px] text-ink-muted space-y-1">
-                <p className="font-bold text-ink">Ringkasan Pengajuan:</p>
-                <p>• Total Volume: <strong>{totalWeight} Kg</strong> ({calcResult?.items.length} jenis aroma)</p>
-                <p>• Harga Normal Sistem: {formatRupiah(calcResult?.active_tier?.price_per_kg || 0)}/kg</p>
-                <p>• Tawaran Toko Anda: <strong className="text-primary">{formatRupiah(targetPrice)}/kg</strong></p>
+                <p className="font-bold text-ink">Ringkasan Pengajuan Negosiasi:</p>
+                <p>• Total Volume: <strong>{totalWeight} Kg</strong> ({activeSelectedItems.length} varian aroma)</p>
+                <p>• Rata-rata Target Harga: <strong className="text-primary">{formatRupiah(modalAvgTargetPrice)}/kg</strong></p>
+                <p>• Total Nilai Pengajuan Toko: <strong>{formatRupiah(modalTargetTotal)}</strong> (Estimasi Hemat: +{formatRupiah(modalPotentialSavings)})</p>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-2">

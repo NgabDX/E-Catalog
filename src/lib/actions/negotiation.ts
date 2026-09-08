@@ -131,6 +131,13 @@ export async function createWholesaleNegotiation(input: CreateNegotiationInput) 
       return { success: false, error: "Total kuantitas kiloan tidak boleh 0." };
     }
 
+    // Hitung rata-rata tertimbang harga tawaran per item
+    const totalTargetValue = input.items.reduce(
+      (sum, it) => sum + ((Number(it.target_price_per_kg) || Number(input.requested_price_per_kg) || 0) * (Number(it.quantity_kg) || 0)),
+      0
+    );
+    const avgRequestedPrice = totalWeight > 0 ? Math.round(totalTargetValue / totalWeight) : Number(input.requested_price_per_kg || 0);
+
     // Hitung estimasi harga sistem asli
     const calculation = await calculateWholesaleOrder(
       input.items.map((it) => ({
@@ -160,7 +167,7 @@ export async function createWholesaleNegotiation(input: CreateNegotiationInput) 
           regency: input.regency || "Denpasar",
           address: input.address || "-",
           total_weight_kg: totalWeight,
-          requested_price_per_kg: Number(input.requested_price_per_kg),
+          requested_price_per_kg: avgRequestedPrice,
           original_system_price_per_kg: originalSystemPrice,
           shipping_option: input.shipping_option || "cargo_bali",
           notes: input.notes || null,
@@ -173,17 +180,21 @@ export async function createWholesaleNegotiation(input: CreateNegotiationInput) 
               stick_length: it.stick_length,
               stick_color: it.stick_color,
               quantity_kg: Number(it.quantity_kg),
-              target_price_per_kg: Number(it.target_price_per_kg || input.requested_price_per_kg),
+              target_price_per_kg: Number(it.target_price_per_kg || avgRequestedPrice),
             })),
           },
           messages: {
             create: {
               sender_type: "buyer",
               sender_name: `${input.pic_name} (${input.shop_name})`,
-              proposed_price_per_kg: Number(input.requested_price_per_kg),
-              message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga Rp ${Number(input.requested_price_per_kg).toLocaleString("id-ID")}/kg untuk total volume ${totalWeight} kg. Mohon penawarannya.`,
+              proposed_price_per_kg: avgRequestedPrice,
+              message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga grosir untuk ${input.items.length} varian aroma (Total ${totalWeight} kg). Rata-rata target harga Rp ${avgRequestedPrice.toLocaleString("id-ID")}/kg.`,
             },
           },
+        },
+        include: {
+          items: true,
+          messages: true,
         },
       });
     } catch {
@@ -198,7 +209,7 @@ export async function createWholesaleNegotiation(input: CreateNegotiationInput) 
         regency: input.regency || "Denpasar",
         address: input.address || "-",
         total_weight_kg: totalWeight,
-        requested_price_per_kg: Number(input.requested_price_per_kg),
+        requested_price_per_kg: avgRequestedPrice,
         original_system_price_per_kg: originalSystemPrice,
         shipping_option: input.shipping_option || "cargo_bali",
         notes: input.notes || null,
@@ -213,15 +224,16 @@ export async function createWholesaleNegotiation(input: CreateNegotiationInput) 
           stick_length: it.stick_length,
           stick_color: it.stick_color,
           quantity_kg: Number(it.quantity_kg),
-          target_price_per_kg: Number(it.target_price_per_kg || input.requested_price_per_kg),
+          target_price_per_kg: Number(it.target_price_per_kg || avgRequestedPrice),
+          offered_price_per_kg: null,
         })),
         messages: [
           {
             id: `mock-msg-1-${Date.now()}`,
             sender_type: "buyer",
             sender_name: `${input.pic_name} (${input.shop_name})`,
-            proposed_price_per_kg: Number(input.requested_price_per_kg),
-            message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga Rp ${Number(input.requested_price_per_kg).toLocaleString("id-ID")}/kg untuk total volume ${totalWeight} kg. Mohon penawarannya.`,
+            proposed_price_per_kg: avgRequestedPrice,
+            message: input.notes || `Halo pabrik, kami dari ${input.shop_name} mengajukan penawaran harga grosir untuk ${input.items.length} varian aroma (Total ${totalWeight} kg). Rata-rata target harga Rp ${avgRequestedPrice.toLocaleString("id-ID")}/kg.`,
             created_at: new Date(),
           },
         ],
@@ -334,7 +346,7 @@ export async function getAdminNegotiations(params?: { status?: string; q?: strin
 }
 
 /**
- * Mengambil detail negosiasi lengkap untuk Admin beserta simulasi margin HPP
+ * Mengambil detail negosiasi lengkap untuk Admin beserta simulasi margin HPP itemized (per varian)
  */
 export async function getAdminNegotiationDetail(id: string) {
   const auth = await verifyAdminSession();
@@ -359,18 +371,42 @@ export async function getAdminNegotiationDetail(id: string) {
     const activeNego = nego || mockNegotiations.get(id) || null;
     if (!activeNego) return null;
 
-    // Hitung margin HPP Pabrik
     const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
-    const buyerProposedPrice = activeNego.requested_price_per_kg;
-    const activePrice = activeNego.offered_price_per_kg || buyerProposedPrice;
 
-    const totalHpp = activeNego.total_weight_kg * hppPerKg;
-    const grossRevenue = activeNego.total_weight_kg * activePrice;
+    // Rincian perhitungan HPP & Laba per masing-masing varian aroma
+    const enrichedItems = (activeNego.items || []).map((it: any) => {
+      const qty = Number(it.quantity_kg) || 0;
+      const targetPrice = Number(it.target_price_per_kg || activeNego.requested_price_per_kg || 0);
+      const offeredPrice = it.offered_price_per_kg !== null && it.offered_price_per_kg !== undefined
+        ? Number(it.offered_price_per_kg)
+        : null;
+      const activeItemPrice = offeredPrice !== null ? offeredPrice : targetPrice;
+      const itemRevenue = qty * activeItemPrice;
+      const itemHpp = qty * hppPerKg;
+      const itemProfit = itemRevenue - itemHpp;
+      const itemMarginPct = itemRevenue > 0 ? (itemProfit / itemRevenue) * 100 : 0;
+
+      return {
+        ...it,
+        target_price_per_kg: targetPrice,
+        offered_price_per_kg: offeredPrice,
+        active_price_per_kg: activeItemPrice,
+        hpp_per_kg: hppPerKg,
+        item_revenue: itemRevenue,
+        item_hpp: itemHpp,
+        item_profit: itemProfit,
+        item_margin_pct: Math.round(itemMarginPct * 10) / 10,
+      };
+    });
+
+    const grossRevenue = enrichedItems.reduce((sum: number, it: any) => sum + it.item_revenue, 0);
+    const totalHpp = enrichedItems.reduce((sum: number, it: any) => sum + it.item_hpp, 0);
     const factoryMarginRp = grossRevenue - totalHpp;
     const factoryMarginPercent = grossRevenue > 0 ? (factoryMarginRp / grossRevenue) * 100 : 0;
 
     return {
       ...activeNego,
+      items: enrichedItems,
       hppPerKg,
       totalHpp,
       grossRevenue,
@@ -383,16 +419,40 @@ export async function getAdminNegotiationDetail(id: string) {
     if (!activeNego) return null;
 
     const hppPerKg = config.factory_cost_hpp_per_kg || 38000;
-    const buyerProposedPrice = activeNego.requested_price_per_kg;
-    const activePrice = activeNego.offered_price_per_kg || buyerProposedPrice;
 
-    const totalHpp = activeNego.total_weight_kg * hppPerKg;
-    const grossRevenue = activeNego.total_weight_kg * activePrice;
+    const enrichedItems = (activeNego.items || []).map((it: any) => {
+      const qty = Number(it.quantity_kg) || 0;
+      const targetPrice = Number(it.target_price_per_kg || activeNego.requested_price_per_kg || 0);
+      const offeredPrice = it.offered_price_per_kg !== null && it.offered_price_per_kg !== undefined
+        ? Number(it.offered_price_per_kg)
+        : null;
+      const activeItemPrice = offeredPrice !== null ? offeredPrice : targetPrice;
+      const itemRevenue = qty * activeItemPrice;
+      const itemHpp = qty * hppPerKg;
+      const itemProfit = itemRevenue - itemHpp;
+      const itemMarginPct = itemRevenue > 0 ? (itemProfit / itemRevenue) * 100 : 0;
+
+      return {
+        ...it,
+        target_price_per_kg: targetPrice,
+        offered_price_per_kg: offeredPrice,
+        active_price_per_kg: activeItemPrice,
+        hpp_per_kg: hppPerKg,
+        item_revenue: itemRevenue,
+        item_hpp: itemHpp,
+        item_profit: itemProfit,
+        item_margin_pct: Math.round(itemMarginPct * 10) / 10,
+      };
+    });
+
+    const grossRevenue = enrichedItems.reduce((sum: number, it: any) => sum + it.item_revenue, 0);
+    const totalHpp = enrichedItems.reduce((sum: number, it: any) => sum + it.item_hpp, 0);
     const factoryMarginRp = grossRevenue - totalHpp;
     const factoryMarginPercent = grossRevenue > 0 ? (factoryMarginRp / grossRevenue) * 100 : 0;
 
     return {
       ...activeNego,
+      items: enrichedItems,
       hppPerKg,
       totalHpp,
       grossRevenue,
@@ -404,7 +464,7 @@ export async function getAdminNegotiationDetail(id: string) {
 
 
 /**
- * Admin mengirim Counter Offer (Tawaran Balik)
+ * Admin mengirim Counter Offer (Tawaran Balik) per jenis produk atau global
  */
 export async function sendCounterOffer(input: CounterOfferInput) {
   const auth = await verifyAdminSession();
@@ -412,31 +472,62 @@ export async function sendCounterOffer(input: CounterOfferInput) {
     return { success: false, error: "Akses ditolak. Silakan login sebagai admin." };
   }
 
-  const proposedPrice = Number(input.proposed_price_per_kg);
   const adminName = input.sender_name || auth.profile?.name || "Pabrik Bali Bagus";
 
   try {
     const nego = await prisma.wholesaleNegotiation.findUnique({
       where: { id: input.negotiation_id },
+      include: { items: true },
     });
 
     if (nego) {
+      let avgOfferedPrice = Number(input.proposed_price_per_kg || 0);
+
       await prisma.$transaction(async (tx) => {
+        // 1. Update item-level offered prices if provided
+        if (input.items && input.items.length > 0) {
+          for (const it of input.items) {
+            await tx.wholesaleNegotiationItem.update({
+              where: { id: it.item_id },
+              data: { offered_price_per_kg: Number(it.offered_price_per_kg) },
+            });
+          }
+
+          // Calculate new weighted average
+          const currentItems = await tx.wholesaleNegotiationItem.findMany({
+            where: { negotiation_id: nego.id },
+          });
+          const totalWeight = currentItems.reduce((s, it) => s + Number(it.quantity_kg), 0);
+          const totalVal = currentItems.reduce((s, it) => {
+            const price = Number(it.offered_price_per_kg || it.target_price_per_kg || 0);
+            return s + (price * Number(it.quantity_kg));
+          }, 0);
+          avgOfferedPrice = totalWeight > 0 ? Math.round(totalVal / totalWeight) : avgOfferedPrice;
+        } else if (input.proposed_price_per_kg && input.proposed_price_per_kg > 0) {
+          avgOfferedPrice = Number(input.proposed_price_per_kg);
+          await tx.wholesaleNegotiationItem.updateMany({
+            where: { negotiation_id: nego.id },
+            data: { offered_price_per_kg: avgOfferedPrice },
+          });
+        }
+
+        // 2. Update status negosiasi
         await tx.wholesaleNegotiation.update({
           where: { id: nego.id },
           data: {
             status: "counter_offered",
-            offered_price_per_kg: proposedPrice,
+            offered_price_per_kg: avgOfferedPrice,
           },
         });
 
+        // 3. Simpan pesan counter
         await tx.negotiationMessage.create({
           data: {
             negotiation_id: nego.id,
             sender_type: "supplier",
             sender_name: adminName,
-            proposed_price_per_kg: proposedPrice,
-            message: input.message || `Kami dapat menyetujui di harga Rp ${proposedPrice.toLocaleString("id-ID")}/kg untuk volume ${nego.total_weight_kg} kg.`,
+            proposed_price_per_kg: avgOfferedPrice,
+            message: input.message || `Pabrik memberikan tawaran balik harga khusus dengan rata-rata Rp ${avgOfferedPrice.toLocaleString("id-ID")}/kg untuk total volume ${nego.total_weight_kg} kg.`,
           },
         });
       });
@@ -447,7 +538,7 @@ export async function sendCounterOffer(input: CounterOfferInput) {
         revalidatePath(`/nego/${nego.access_token}`);
       } catch {}
 
-      return { success: true, data: { ...nego, status: "counter_offered", counter_price_total: proposedPrice * nego.total_weight_kg } };
+      return { success: true, data: { ...nego, status: "counter_offered", offered_price_per_kg: avgOfferedPrice } };
     }
   } catch (err: any) {
     console.warn("[Prisma sendCounterOffer fallback]", err?.message);
@@ -456,24 +547,46 @@ export async function sendCounterOffer(input: CounterOfferInput) {
   // Fallback in-memory
   const mockNego = mockNegotiations.get(input.negotiation_id);
   if (mockNego) {
+    let avgOfferedPrice = Number(input.proposed_price_per_kg || 0);
+
+    if (input.items && input.items.length > 0) {
+      for (const it of input.items) {
+        const match = mockNego.items.find((x: any) => x.id === it.item_id);
+        if (match) {
+          match.offered_price_per_kg = Number(it.offered_price_per_kg);
+        }
+      }
+      const totalWeight = mockNego.items.reduce((s: number, it: any) => s + Number(it.quantity_kg), 0);
+      const totalVal = mockNego.items.reduce((s: number, it: any) => {
+        const price = Number(it.offered_price_per_kg || it.target_price_per_kg || 0);
+        return s + (price * Number(it.quantity_kg));
+      }, 0);
+      avgOfferedPrice = totalWeight > 0 ? Math.round(totalVal / totalWeight) : avgOfferedPrice;
+    } else if (input.proposed_price_per_kg && input.proposed_price_per_kg > 0) {
+      avgOfferedPrice = Number(input.proposed_price_per_kg);
+      mockNego.items.forEach((it: any) => {
+        it.offered_price_per_kg = avgOfferedPrice;
+      });
+    }
+
     mockNego.status = "counter_offered";
-    mockNego.offered_price_per_kg = proposedPrice;
+    mockNego.offered_price_per_kg = avgOfferedPrice;
     mockNego.messages.push({
       id: `mock-msg-${Date.now()}`,
       sender_type: "supplier",
       sender_name: adminName,
-      proposed_price_per_kg: proposedPrice,
-      message: input.message || `Kami dapat menyetujui di harga Rp ${proposedPrice.toLocaleString("id-ID")}/kg.`,
+      proposed_price_per_kg: avgOfferedPrice,
+      message: input.message || `Pabrik memberikan tawaran balik harga khusus dengan rata-rata Rp ${avgOfferedPrice.toLocaleString("id-ID")}/kg.`,
       created_at: new Date(),
     });
-    return { success: true, data: { ...mockNego, counter_price_total: proposedPrice * mockNego.total_weight_kg } };
+    return { success: true, data: { ...mockNego, offered_price_per_kg: avgOfferedPrice } };
   }
 
   return { success: false, error: "Tiket negosiasi tidak ditemukan." };
 }
 
 /**
- * Menyetujui Kesepakatan Negosiasi (Accept Deal) & Otomatis Membuat Pesanan Resmi
+ * Menyetujui Kesepakatan Negosiasi (Accept Deal) & Otomatis Membuat Pesanan Resmi dengan Harga per Varian
  */
 export async function acceptNegotiation(negotiationIdOrToken: string, senderType: "buyer" | "supplier" = "buyer", senderName: string = "Pembeli") {
   let nego: any = null;
@@ -496,24 +609,26 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
     return { success: false, error: "Tiket negosiasi tidak ditemukan." };
   }
 
-  const finalAgreedPrice = nego.offered_price_per_kg || nego.requested_price_per_kg;
-
-  // Kalkulasi final berdasarkan harga deal
+  // Kalkulasi final dengan harga deal per masing-masing item
   const calculation = await calculateWholesaleOrder(
-    nego.items.map((it: any) => ({
-      product_id: it.product_id || undefined,
-      name: it.product_name,
-      aroma: it.aroma_name,
-      stick_length: it.stick_length,
-      stick_color: it.stick_color,
-      quantity_kg: it.quantity_kg,
-    })),
+    nego.items.map((it: any) => {
+      const agreedPrice = Number(it.offered_price_per_kg || it.target_price_per_kg || nego.offered_price_per_kg || nego.requested_price_per_kg);
+      return {
+        product_id: it.product_id || undefined,
+        name: it.product_name,
+        aroma: it.aroma_name,
+        stick_length: it.stick_length,
+        stick_color: it.stick_color,
+        quantity_kg: it.quantity_kg,
+        base_price_per_kg: agreedPrice,
+      };
+    }),
     {
       regency: nego.regency,
-      custom_price_per_kg: finalAgreedPrice,
     }
   );
 
+  const finalAvgPrice = Math.round(calculation.gross_subtotal / (nego.total_weight_kg || 1));
   let createdOrderId: string | null = null;
   let createdOrderNumber: string | null = null;
 
@@ -531,8 +646,8 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
           negotiation_id: nego.id,
           sender_type: "system",
           sender_name: "Sistem Kesepakatan",
-          proposed_price_per_kg: finalAgreedPrice,
-          message: `🎉 KESEPAKATAN TERCAPAI! Harga final disetujui pada Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg untuk total pesanan ${nego.total_weight_kg} kg (Total Tagihan: Rp ${calculation.grand_total.toLocaleString("id-ID")}). Disetujui oleh: ${senderName}.`,
+          proposed_price_per_kg: finalAvgPrice,
+          message: `🎉 KESEPAKATAN TERCAPAI! Penawaran harga disetujui untuk ${nego.items.length} varian aroma (Total: ${nego.total_weight_kg} kg, Tagihan: Rp ${calculation.grand_total.toLocaleString("id-ID")}). Disetujui oleh: ${senderName}.`,
         },
       });
 
@@ -565,7 +680,7 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
         profileId = existingProfile.id;
       }
 
-      // 4. Otomatis Terbitkan Pesanan Resmi (Order)
+      // 4. Otomatis Terbitkan Pesanan Resmi (Order) dengan itemized pricing
       createdOrderNumber = await generateOrderNumber();
       const order = await tx.order.create({
         data: {
@@ -577,7 +692,7 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
           discount: calculation.cash_discount_amount,
           total: calculation.grand_total,
           source: "negotiation_deal",
-          customer_note: `Pesanan Grosir B2B hasil negosiasi tiket ${nego.ticket_number}. Harga disepakati: Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg.`,
+          customer_note: `Pesanan Grosir B2B kesepakatan tiket ${nego.ticket_number}. Rata-rata: Rp ${finalAvgPrice.toLocaleString("id-ID")}/kg.`,
           admin_note: `Kesepakatan khusus B2B dari tiket ${nego.ticket_number}. Disetujui oleh ${senderName}.`,
           address_snapshot: {
             label: "Toko / Gudang",
@@ -593,7 +708,7 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
               product_id: it.product_id || null,
               product_name_snapshot: `${it.name} (${it.aroma})`,
               variant_name_snapshot: `Kiloan ${it.stick_length} - Stik ${it.stick_color}`,
-              price_snapshot: finalAgreedPrice,
+              price_snapshot: it.price_per_kg,
               quantity: Math.round(it.quantity_kg),
               line_total: it.subtotal,
             })),
@@ -644,8 +759,8 @@ export async function acceptNegotiation(negotiationIdOrToken: string, senderType
       id: `mock-msg-${Date.now()}`,
       sender_type: "system",
       sender_name: "Sistem Kesepakatan",
-      proposed_price_per_kg: finalAgreedPrice,
-      message: `🎉 KESEPAKATAN TERCAPAI! Harga final disetujui pada Rp ${finalAgreedPrice.toLocaleString("id-ID")}/kg.`,
+      proposed_price_per_kg: finalAvgPrice,
+      message: `🎉 KESEPAKATAN TERCAPAI! Harga penawaran disetujui untuk ${nego.items.length} varian aroma (Total: Rp ${calculation.grand_total.toLocaleString("id-ID")}).`,
       created_at: new Date(),
     });
 
