@@ -35,6 +35,7 @@ interface Props {
 export function AdminNegotiationDetailClient({ negotiation: initialData }: Props) {
   const { showToast } = useToast();
   const [nego, setNego] = useState<any>(initialData);
+  const [origin, setOrigin] = useState("");
   const [counterPrice, setCounterPrice] = useState<number>(
     initialData.offered_price_per_kg || initialData.requested_price_per_kg + 2500
   );
@@ -42,6 +43,11 @@ export function AdminNegotiationDetailClient({ negotiation: initialData }: Props
   const [rejectReason, setRejectReason] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeModal, setActiveModal] = useState<"counter" | "reject" | "accept" | null>(null);
+
+  React.useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+
 
   const handleSendCounter = async () => {
     if (!counterPrice || counterPrice <= 0) {
@@ -364,10 +370,22 @@ export function AdminNegotiationDetailClient({ negotiation: initialData }: Props
             {/* Public Access Link */}
             <div className="pt-4 border-t border-canvas-border-dark space-y-2">
               <span className="text-[11px] text-shade-40 block">Tautan Ruang Nego Toko:</span>
-              <div className="p-2.5 rounded-xl bg-canvas-night border border-canvas-border-dark text-[11px] font-mono text-primary-on-dark break-all">
-                {typeof window !== "undefined" ? window.location.origin : ""}/nego/{nego.access_token}
+              <div className="p-2.5 rounded-xl bg-canvas-night border border-canvas-border-dark text-[11px] font-mono text-primary-on-dark break-all flex items-center justify-between gap-2">
+                <span>{origin ? `${origin}/nego/${nego.access_token}` : `/nego/${nego.access_token}`}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fullUrl = `${window.location.origin}/nego/${nego.access_token}`;
+                    navigator.clipboard.writeText(fullUrl);
+                    showToast("Tautan ruang nego disalin!", "success");
+                  }}
+                  className="px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary-on-dark text-[10px] font-sans font-bold flex-shrink-0 transition"
+                >
+                  Salin
+                </button>
               </div>
             </div>
+
           </div>
         </div>
       </div>

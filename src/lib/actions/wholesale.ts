@@ -47,23 +47,42 @@ const DEFAULT_BALI_ZONES: BaliShippingZoneItem[] = [
   { regency_name: "Jembrana", zone_code: "ZONA_3", base_shipping_rate: 40000, rate_per_kg: 0, free_shipping_min_kg: 50, estimated_delivery_days: "2 Hari / Titip Kargo", is_active: true },
 ];
 
+// Fast circuit-breaker to avoid 10s TCP timeout hangs when local database is offline
+let lastDbFailure = 0;
+const DB_RETRY_INTERVAL = 30000;
+
+function isDbTemporarilyUnavailable() {
+  return Date.now() - lastDbFailure < DB_RETRY_INTERVAL;
+}
+
+function markDbFailed() {
+  lastDbFailure = Date.now();
+}
+
+function markDbSuccess() {
+  lastDbFailure = 0;
+}
+
 /**
  * Mengambil konfigurasi formula grosir
  */
 export async function getWholesaleFormulaConfig(): Promise<WholesaleFormulaConfig> {
+  if (isDbTemporarilyUnavailable()) return DEFAULT_CONFIG;
   try {
     const setting = await prisma.appSetting.findUnique({
       where: { key: "wholesale_formula_config" },
     });
-
+    markDbSuccess();
     if (setting && setting.value) {
       return { ...DEFAULT_CONFIG, ...JSON.parse(setting.value) };
     }
     return DEFAULT_CONFIG;
   } catch {
+    markDbFailed();
     return DEFAULT_CONFIG;
   }
 }
+
 
 /**
  * Menyimpan konfigurasi formula grosir (Admin Only)
@@ -104,17 +123,20 @@ export async function saveWholesaleFormulaConfig(config: Partial<WholesaleFormul
  * Mengambil daftar tier harga grosir
  */
 export async function getWholesaleTiers(): Promise<WholesaleTierItem[]> {
+  if (isDbTemporarilyUnavailable()) return DEFAULT_TIERS;
   try {
     const tiers = await prisma.wholesaleTier.findMany({
       where: { is_active: true },
       orderBy: { sort_order: "asc" },
     });
 
+    markDbSuccess();
     if (tiers.length > 0) {
       return tiers;
     }
     return DEFAULT_TIERS;
   } catch {
+    markDbFailed();
     return DEFAULT_TIERS;
   }
 }
@@ -128,13 +150,16 @@ export async function getAllWholesaleTiersAdmin(): Promise<WholesaleTierItem[]> 
     return DEFAULT_TIERS;
   }
 
+  if (isDbTemporarilyUnavailable()) return DEFAULT_TIERS;
   try {
     const tiers = await prisma.wholesaleTier.findMany({
       orderBy: { sort_order: "asc" },
     });
+    markDbSuccess();
     if (tiers.length > 0) return tiers;
     return DEFAULT_TIERS;
   } catch {
+    markDbFailed();
     return DEFAULT_TIERS;
   }
 }
@@ -181,17 +206,21 @@ export async function saveWholesaleTiers(tiers: WholesaleTierItem[]) {
  * Mengambil daftar tarif ongkir 9 kabupaten di Bali
  */
 export async function getBaliShippingZones(): Promise<BaliShippingZoneItem[]> {
+  if (isDbTemporarilyUnavailable()) return DEFAULT_BALI_ZONES;
   try {
     const zones = await prisma.baliShippingZone.findMany({
       where: { is_active: true },
       orderBy: { zone_code: "asc" },
     });
+    markDbSuccess();
     if (zones.length > 0) return zones;
     return DEFAULT_BALI_ZONES;
   } catch {
+    markDbFailed();
     return DEFAULT_BALI_ZONES;
   }
 }
+
 
 /**
  * Menyimpan tarif ongkir 9 kabupaten Bali (Admin Only)
