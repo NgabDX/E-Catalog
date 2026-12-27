@@ -30,7 +30,7 @@ export default async function AdminProductsPage({
   const lowStockOnly = resolvedParams.lowStock === "true";
 
   const [categories, data] = await Promise.all([
-    prisma.category.findMany({ orderBy: { name: "asc" } }),
+    prisma.category.findMany({ orderBy: { name: "asc" } }).catch(() => []),
     getAdminProducts({
       q: resolvedParams.q,
       status: resolvedParams.status,
@@ -40,6 +40,7 @@ export default async function AdminProductsPage({
       limit: 15,
     }),
   ]);
+
 
   return (
     <div>

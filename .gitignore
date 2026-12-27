@@ -27,9 +27,8 @@ yarn-error.log*
 # Folder & file yang disembunyikan (permintaan khusus)
 /.agents/
 /docs/
-/prisma/
-/public/
 skills-lock.json
+
 
 # Editor & OS files
 .DS_Store

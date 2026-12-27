@@ -394,28 +394,39 @@ export async function getAdminOrders(
     orderBy = { total: "asc" };
   }
 
-  const [total, orders] = await Promise.all([
-    prisma.order.count({ where }),
-    prisma.order.findMany({
-      where,
-      orderBy,
-      skip,
-      take: limit,
-      include: {
-        customer: true,
-        items: true,
-      },
-    }),
-  ]);
+  try {
+    const [total, orders] = await Promise.all([
+      prisma.order.count({ where }),
+      prisma.order.findMany({
+        where,
+        orderBy,
+        skip,
+        take: limit,
+        include: {
+          customer: true,
+          items: true,
+        },
+      }),
+    ]);
 
-  return {
-    orders,
-    total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit) || 1,
-  };
+    return {
+      orders,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    };
+  } catch {
+    return {
+      orders: [],
+      total: 0,
+      page: 1,
+      limit,
+      totalPages: 1,
+    };
+  }
 }
+
 
 /**
  * Detail pesanan lengkap untuk admin, menyertakan riwayat status dan mutasi stok

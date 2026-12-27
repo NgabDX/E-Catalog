@@ -72,32 +72,43 @@ export async function getAdminProducts(params?: {
     where.id = { in: lowStockProductIds };
   }
 
-  const [products, total] = await Promise.all([
-    prisma.product.findMany({
-      where,
-      skip,
-      take: limit,
-      orderBy: { created_at: "desc" },
-      include: {
-        category: true,
-        images: {
-          orderBy: { sort_order: "asc" },
-        },
-        variants: {
-          orderBy: { sort_order: "asc" },
-        },
-      },
-    }),
-    prisma.product.count({ where }),
-  ]);
+    try {
+      const [products, total] = await Promise.all([
+        prisma.product.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { created_at: "desc" },
+          include: {
+            category: true,
+            images: {
+              orderBy: { sort_order: "asc" },
+            },
+            variants: {
+              orderBy: { sort_order: "asc" },
+            },
+          },
+        }),
+        prisma.product.count({ where }),
+      ]);
 
-  return {
-    products,
-    total,
-    page,
-    totalPages: Math.ceil(total / limit),
-  };
+      return {
+        products,
+        total,
+        page,
+        totalPages: Math.ceil(total / limit),
+      };
+  } catch {
+    return {
+      products: [],
+      total: 0,
+      page: 1,
+      totalPages: 1,
+    };
+  }
 }
+
+
 
 export async function getAdminProductById(id: string) {
   const auth = await verifyAdminSession();

@@ -18,6 +18,9 @@ import {
   CreditCard,
   Activity,
   AlertTriangle,
+  Handshake,
+  TrendingUp,
+  Truck,
 } from "lucide-react";
 import { logoutAdmin } from "@/lib/actions/auth";
 import { cn } from "@/lib/utils";
@@ -25,11 +28,14 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard, exact: true },
   { label: "Pesanan Masuk", href: "/admin/orders", icon: ShoppingBag },
+  { label: "Negosiasi B2B", href: "/admin/negotiations", icon: Handshake },
   { label: "Pembayaran", href: "/admin/payments", icon: CreditCard },
   { label: "Pelanggan", href: "/admin/customers", icon: Users },
   { label: "Katalog Produk", href: "/admin/products", icon: Package },
   { label: "Stok Menipis", href: "/admin/low-stock", icon: AlertTriangle },
   { label: "Kategori Dupa", href: "/admin/categories", icon: Tags },
+  { label: "Rumus & Tier Grosir", href: "/admin/settings/wholesale", icon: TrendingUp },
+  { label: "Logistik Bali", href: "/admin/settings/logistics", icon: Truck },
   { label: "Laporan Bisnis", href: "/admin/reports", icon: BarChart3 },
   { label: "Analitik Event", href: "/admin/analytics", icon: Activity },
   { label: "Konten & FAQ", href: "/admin/content/pages", icon: FileText },

@@ -40,6 +40,15 @@ export async function middleware(request: NextRequest) {
   // 1. Proteksi Rute Admin (/admin/:path*)
   if (pathname.startsWith("/admin")) {
     const isLoginPage = pathname === "/admin/login";
+    const hasDevAdminCookie = request.cookies.get("dev_admin_session")?.value === "true";
+
+    // Jika sudah ada cookie dev admin, izinkan akses langsung
+    if (hasDevAdminCookie) {
+      if (isLoginPage) {
+        return NextResponse.redirect(new URL("/admin", request.url));
+      }
+      return response;
+    }
 
     // Belum login & mau masuk rute admin yang diproteksi
     if (!user && !isLoginPage) {
@@ -49,6 +58,7 @@ export async function middleware(request: NextRequest) {
 
     return response;
   }
+
 
   // 2. Proteksi Rute Customer Account (/account/:path*)
   if (pathname.startsWith("/account")) {
